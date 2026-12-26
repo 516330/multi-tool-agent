@@ -121,10 +121,11 @@ class Agent:
                     self._log_tool_call(name, arguments)
                     result = call_tool(name, arguments)
                     self._log_tool_result(result)
-                    # 工具结果作为 tool 角色消息追加
+                    # 工具结果作为 tool 角色消息追加，并带上对应的 tool_call_id
                     self.messages.append({
                         "role": "tool",
                         "content": result,
+                        "tool_call_id": tool_call.get("id", ""),
                     })
                 # 继续下一轮，让模型基于工具结果继续思考
                 continue

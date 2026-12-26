@@ -218,6 +218,10 @@ def get_weather(city: str) -> str:
     :param city: 城市名，例如 "北京" 或 "Shanghai"
     :return: 天气描述字符串；出错时返回错误说明
     """
+    # 入参校验：非字符串或空白城市直接拦截，不发无意义请求
+    if not isinstance(city, str) or not city.strip():
+        return "查询失败: 城市名称为空，请提供有效的城市名称"
+    city = city.strip()
     try:
         # ---- 第一步：地理编码，城市名 -> 经纬度 ----
         geo = _http_get_json(
@@ -235,8 +239,10 @@ def get_weather(city: str) -> str:
             return f"查询失败: 找不到城市 '{city}'，请检查城市名称"
         # 取第一个匹配结果（通常是最相关的）
         location = results[0]
-        latitude = location["latitude"]
-        longitude = location["longitude"]
+        latitude = location.get("latitude")
+        longitude = location.get("longitude")
+        if latitude is None or longitude is None:
+            return f"查询失败: 城市 '{city}' 的地理信息不完整（缺少经纬度），请稍后再试"
         name = location.get("name", city)
         country = location.get("country", "")
 
@@ -251,19 +257,32 @@ def get_weather(city: str) -> str:
             },
             config.weather.timeout,
         )
-        current = weather.get("current", {})
-        temperature = current.get("temperature_2m")        # 温度 ℃
-        wind_speed = current.get("wind_speed_10m")         # 风速 km/h
-        weather_code = current.get("weather_code")         # WMO 天气代码
+        current = weather.get("current")
+        if not isinstance(current, dict):
+            return f"查询失败: 暂未获取到 '{city}' 的当前天气数据，请稍后再试"
+        # 完整性校验：缺少任何必填字段都明确报错，绝不返回含 None 的假成功
+        missing = [f for f in config.weather.current_fields if f not in current]
+        if missing:
+            return (
+                f"查询失败: '{city}' 的天气数据不完整"
+                f"（缺少 {', '.join(missing)}），请稍后再试"
+            )
+        temperature = current["temperature_2m"]          # 温度 ℃
+        wind_speed = current["wind_speed_10m"]           # 风速 km/h
+        weather_code = current["weather_code"]           # WMO 天气代码
         condition = _WMO_WEATHER_CODES.get(weather_code, f"未知代码({weather_code})")
         return (
             f"{name}（{country}）当前天气: "
             f"{condition}, 温度 {temperature}℃, 风速 {wind_speed} km/h"
         )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            return "查询失败: 天气服务请求过于频繁（429），请稍后再试"
+        return f"查询失败: 天气服务返回 HTTP {exc.code}，请稍后再试"
     except urllib.error.URLError as exc:
         return f"查询失败: 网络错误（{exc.reason}），请检查网络连接"
-    except (KeyError, ValueError, json.JSONDecodeError) as exc:
-        return f"查询失败: 接口返回数据异常（{exc}）"
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return "查询失败: 天气服务返回了无效数据，请稍后再试"
 
 
 # ===========================================================================
