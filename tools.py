@@ -239,6 +239,8 @@ def get_weather(city: str) -> str:
             return f"查询失败: 找不到城市 '{city}'，请检查城市名称"
         # 取第一个匹配结果（通常是最相关的）
         location = results[0]
+        if not isinstance(location, dict):
+            return f"查询失败: 城市 '{city}' 的地理信息异常，请稍后再试"
         latitude = location.get("latitude")
         longitude = location.get("longitude")
         if latitude is None or longitude is None:
@@ -260,12 +262,16 @@ def get_weather(city: str) -> str:
         current = weather.get("current")
         if not isinstance(current, dict):
             return f"查询失败: 暂未获取到 '{city}' 的当前天气数据，请稍后再试"
-        # 完整性校验：缺少任何必填字段都明确报错，绝不返回含 None 的假成功
-        missing = [f for f in config.weather.current_fields if f not in current]
-        if missing:
+        # 完整性校验：字段缺失或值为 None 都明确报错，绝不返回含 None 的假成功
+        # 用 is None 判断，不会误伤合法的 0℃、零风速、天气代码 0
+        null_fields = [
+            f for f in config.weather.current_fields
+            if current.get(f) is None
+        ]
+        if null_fields:
             return (
                 f"查询失败: '{city}' 的天气数据不完整"
-                f"（缺少 {', '.join(missing)}），请稍后再试"
+                f"（缺少或为空: {', '.join(null_fields)}），请稍后再试"
             )
         temperature = current["temperature_2m"]          # 温度 ℃
         wind_speed = current["wind_speed_10m"]           # 风速 km/h
@@ -281,6 +287,10 @@ def get_weather(city: str) -> str:
         return f"查询失败: 天气服务返回 HTTP {exc.code}，请稍后再试"
     except urllib.error.URLError as exc:
         return f"查询失败: 网络错误（{exc.reason}），请检查网络连接"
+    except TimeoutError:
+        return "查询失败: 请求天气服务超时，请稍后再试"
+    except OSError as exc:
+        return f"查询失败: 网络连接异常（{exc}），请稍后再试"
     except (json.JSONDecodeError, UnicodeDecodeError):
         return "查询失败: 天气服务返回了无效数据，请稍后再试"
 
@@ -309,6 +319,7 @@ TOOLS: list[Dict[str, Any]] = [
                     },
                 },
                 "required": ["expression"],
+                "additionalProperties": False,
             },
         },
     },
@@ -320,6 +331,7 @@ TOOLS: list[Dict[str, Any]] = [
             "parameters": {
                 "type": "object",
                 "properties": {},  # 无参数
+                "additionalProperties": False,
             },
         },
     },
@@ -337,6 +349,7 @@ TOOLS: list[Dict[str, Any]] = [
                     },
                 },
                 "required": ["city"],
+                "additionalProperties": False,
             },
         },
     },
@@ -373,6 +386,9 @@ def call_tool(name: str, arguments: Dict[str, Any]) -> str:
     func = _TOOL_IMPLEMENTATIONS.get(name)
     if func is None:
         return f"错误: 未知工具 '{name}'"
+    # 执行入口再次校验开关，防止工具被禁用后仍被直接调起
+    if not config.enabled_tools.get(name, False):
+        return f"错误: 工具 '{name}' 已被禁用，无法执行"
     try:
         return func(**arguments)
     except TypeError as exc:

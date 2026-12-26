@@ -124,6 +124,10 @@ def main() -> None:
         if user_input.startswith("/"):
             handle_command(user_input, agent)
             continue
+        # 兼容帮助里承诺的裸 exit / quit
+        if user_input.lower() in ("exit", "quit"):
+            print("\n再见！")
+            break
         # 普通对话：交给 Agent 处理
         try:
             answer = agent.chat(user_input)

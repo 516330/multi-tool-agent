@@ -117,7 +117,14 @@ class Agent:
                         try:
                             arguments = json.loads(arguments)
                         except json.JSONDecodeError:
-                            arguments = {}
+                            # 参数非法时拒绝执行，而不是用空字典继续
+                            result = f"错误: 工具 '{name}' 的参数不是合法 JSON，已拒绝执行"
+                            self.messages.append({
+                                "role": "tool",
+                                "content": result,
+                                "tool_call_id": tool_call.get("id", ""),
+                            })
+                            continue
                     self._log_tool_call(name, arguments)
                     result = call_tool(name, arguments)
                     self._log_tool_result(result)
